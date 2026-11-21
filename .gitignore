@@ -1,0 +1,6 @@
+models/
+outputs/
+*.jpg
+*.jpeg
+*.png
+__pycache__/

@@ -71,6 +71,28 @@ def forward_fast_no_dropout(model, image):
     return model.Prediction(contextual.contiguous())
 
 
+def forward_fast_profiled(model, image, clock=perf_counter):
+    """Experimental fast inference with CPU stage timings in milliseconds.
+
+    This calls the same layers in the same order as forward_fast_no_dropout.
+    Timings do not include model load or image preprocessing.
+    """
+    times = {}
+    t = clock()
+    visual = model.FeatureExtraction(image)
+    times["hrnet_ms"] = (clock() - t) * 1000
+    t = clock()
+    visual = model.AdaptiveAvgPool(visual.permute(0, 3, 1, 2)).squeeze(3)
+    times["pool_ms"] = (clock() - t) * 1000
+    t = clock()
+    contextual = model.SequenceModeling(visual)
+    times["dbilstm_ms"] = (clock() - t) * 1000
+    t = clock()
+    prediction = model.Prediction(contextual.contiguous())
+    times["ctc_head_ms"] = (clock() - t) * 1000
+    return prediction, times
+
+
 def prepare_model_options(num_class: int):
     """Match architecture flags in the authors' official read.py."""
     return SimpleNamespace(
@@ -93,11 +115,15 @@ def main() -> int:
                         help="Optional five-digit historical registration hint; spelling REVIEW only")
     parser.add_argument("--mode", choices=("official", "fast"), default="official",
                         help="official=5 dropout/DBiLSTM passes, fast=single deterministic pass; compare accuracy")
+    parser.add_argument("--profile", action="store_true",
+                        help="Show fast-mode HRNet, pooling, DBiLSTM and CTC head timings")
     parser.add_argument("--threads", type=int, default=2,
                         help="CPU threads; default 2 for Android memory and thermals")
     args = parser.parse_args()
     if args.threads < 1 or args.threads > 16:
         parser.error("--threads must be 1..16")
+    if args.profile and args.mode != "fast":
+        parser.error("--profile requires --mode fast")
     if args.prefix5:
         from prefix5_hints import hint_for_prefix5
         try:
@@ -148,11 +174,15 @@ def main() -> int:
             np.random.seed(0)
             torch.manual_seed(0)
             start = perf_counter()
+            stages = None
             with torch.inference_mode():
-                output = (
-                    forward_fast_no_dropout(model, img)
-                    if args.mode == "fast" else model(img)
-                )
+                if args.profile:
+                    output, stages = forward_fast_profiled(model, img)
+                else:
+                    output = (
+                        forward_fast_no_dropout(model, img)
+                        if args.mode == "fast" else model(img)
+                    )
                 top = output.argmax(dim=2)[0].tolist()
             elapsed_ms = (perf_counter() - start) * 1000
             decoded = ctc_decode(top, chars)
@@ -160,6 +190,11 @@ def main() -> int:
             print(f"Line {index}: ERROR ({type(exc).__name__}): {exc}")
             return 2
         print(f"Line {index}: {len(decoded)} characters, {elapsed_ms:.1f} ms CPU inference")
+        if stages is not None:
+            print("  PROFILE fast-mode stage timings:")
+            for stage, ms in stages.items():
+                print(f"    {stage}: {ms:.1f} ms")
+            print("  Timings exclude model load and image preprocessing.")
         if args.show_text:
             print("  PRIVATE OCR:", decoded if decoded else "[empty result]")
             if args.prefix5:

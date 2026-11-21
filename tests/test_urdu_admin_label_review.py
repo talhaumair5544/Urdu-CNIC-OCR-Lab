@@ -29,7 +29,7 @@ class UrduAdministrativeLabelReviewTests(unittest.TestCase):
         self.assertEqual(tehsil_label_suggestions("مخصیل فرضی", "31102"), [])
 
     def test_visible_other_region_is_not_blocked(self):
-        hits = tehsil_label_suggestions("تخصیل لاہور", "31102")
+        hits = tehsil_label_suggestions("تخصیل رائیونڈ", "31102")
         self.assertEqual(len(hits), 1)
         self.assertFalse(hits[0]["regional_hint_match"])
 

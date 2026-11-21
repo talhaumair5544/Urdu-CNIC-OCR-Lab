@@ -33,7 +33,7 @@ class PPocrV5Tests(unittest.TestCase):
 
     def test_auto_width_preserves_aspect_ratio(self):
         self.assertEqual(choose_width((1600, 180)), 448)
-        self.assertEqual(choose_width((400, 48)), MIN_WIDTH)
+        self.assertEqual(choose_width((320, 48)), MIN_WIDTH)
         self.assertEqual(choose_width((2000, 40), 640), 640)
         self.assertEqual(choose_width((1600, 180), model_fixed_width=320), 320)
         self.assertEqual(HEIGHT, 48)

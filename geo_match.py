@@ -15,6 +15,7 @@ from pathlib import Path
 import sqlite3
 
 from geo_sqlite import DEFAULT_DB
+from geo_local_names import local_candidates
 from reference_lookup import normalize
 
 KINDS = ("district", "tehsil", "locality", "post_office", "chak_suffix")
@@ -89,6 +90,9 @@ def suggestions(
         raise FileNotFoundError("Build local database first: python geo_sqlite.py init")
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
         entries = _collect(conn, kind)
+    # Private operator-confirmed place names live in a separate, ignored DB;
+    # rebuilding the public gazetteer cannot delete them.
+    entries.extend(local_candidates(kind, path))
     matches = []
     # A supplied district context can filter post offices, tehsils, cities.
     # It must be visually confirmed and is NEVER derived from CNIC digits.

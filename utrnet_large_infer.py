@@ -250,6 +250,13 @@ def main() -> int:
                 print("  Timings exclude model load and image preprocessing.")
             if args.show_text:
                 print("  PRIVATE OCR:", decoded if decoded else "[empty result]")
+                from urdu_admin_label_review import tehsil_label_suggestions
+                label_proposals = tehsil_label_suggestions(decoded, args.prefix5)
+                if label_proposals:
+                    print("  Administrative label suggestions (REVIEW ONLY):")
+                    for item in label_proposals:
+                        print(f"   '{item['observed_label']}' -> '{item['suggested_label']}' "
+                              f"(observed tehsil: {item['observed_tehsil']})")
                 if args.prefix5:
                     from post_office_review import suggested_post_offices
                     proposals = suggested_post_offices(decoded, args.prefix5)

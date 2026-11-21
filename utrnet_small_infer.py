@@ -110,7 +110,8 @@ def main() -> int:
         print(f"Line {number}: {len(text)} characters, {elapsed:.1f} ms CPU inference")
         if stages:
             for key, value in stages.items():
-                print(f"  {key}: {value:.1f} ms")
+                display_key = "unet_ms" if key == "hrnet_ms" else key
+                print(f"  {display_key}: {value:.1f} ms")
         if args.show_text:
             print("  PRIVATE OCR:", text if text else "[empty]")
     return 0

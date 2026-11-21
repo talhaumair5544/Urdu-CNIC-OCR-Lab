@@ -14,6 +14,7 @@ import re
 import sys
 from time import perf_counter
 
+from district_review import district_review_suggestions
 from prefix5_hints import hint_for_prefix5
 from post_office_review import suggested_post_offices
 from reference_lookup import normalize, vocabulary
@@ -166,6 +167,11 @@ def main() -> int:
                 for suggestion in tehsil_label_suggestions(text, args.prefix5):
                     print("  Label suggestion (REVIEW):",
                           suggestion["observed_label"], "->", suggestion["suggested_label"])
+                for suggestion in district_review_suggestions(text):
+                    print("  District suggestion (REVIEW):",
+                          suggestion["observed_text"], "->",
+                          suggestion["suggested_district"],
+                          f"(similarity {suggestion['similarity_not_ocr_confidence']:.2f})")
             small_results.append((text, review, elapsed))
         del small
         gc.collect()

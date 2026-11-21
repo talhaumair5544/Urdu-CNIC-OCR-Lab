@@ -27,10 +27,10 @@ DEFAULT_CANDIDATES = {
 # x>=0.19 avoids a left-side portrait / signature. Each right edge is
 # chosen before QR code/numeric area (apart from the address label area).
 SAMPLE_2025 = {
-    "current_1": (0.19, 0.04, 0.565, 0.103),
-    "current_2": (0.19, 0.125, 0.505, 0.115),
-    "permanent_1": (0.19, 0.284, 0.565, 0.113),
-    "permanent_2": (0.19, 0.394, 0.505, 0.12),
+    "current_1": (0.19, 0.04, 0.55, 0.103),
+    "current_2": (0.19, 0.14, 0.505, 0.105),
+    "permanent_1": (0.19, 0.31, 0.55, 0.095),
+    "permanent_2": (0.19, 0.408, 0.505, 0.107),
 }
 PROFILES = {"generic": DEFAULT_CANDIDATES, "sample_2025": SAMPLE_2025}
 

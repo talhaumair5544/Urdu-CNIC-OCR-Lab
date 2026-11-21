@@ -89,6 +89,8 @@ def main() -> int:
     parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
     parser.add_argument("--show-text", action="store_true",
                         help="Print private OCR text locally; do NOT share unredacted output")
+    parser.add_argument("--prefix5",
+                        help="Optional five-digit historical registration hint; spelling REVIEW only")
     parser.add_argument("--mode", choices=("official", "fast"), default="official",
                         help="official=5 dropout/DBiLSTM passes, fast=single deterministic pass; compare accuracy")
     parser.add_argument("--threads", type=int, default=2,
@@ -96,6 +98,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.threads < 1 or args.threads > 16:
         parser.error("--threads must be 1..16")
+    if args.prefix5:
+        from prefix5_hints import hint_for_prefix5
+        try:
+            hint_for_prefix5(args.prefix5)
+        except ValueError as exc:
+            parser.error(str(exc))
     if not args.upstream.is_dir() or not (args.upstream / "model.py").is_file():
         parser.error("Upstream UTRNet source missing; run scripts/setup_utrnet_large_termux.sh")
     if not args.weights.is_file() or args.weights.stat().st_size < 1024 * 1024:
@@ -154,6 +162,16 @@ def main() -> int:
         print(f"Line {index}: {len(decoded)} characters, {elapsed_ms:.1f} ms CPU inference")
         if args.show_text:
             print("  PRIVATE OCR:", decoded if decoded else "[empty result]")
+            if args.prefix5:
+                from post_office_review import suggested_post_offices
+                proposals = suggested_post_offices(decoded, args.prefix5)
+                if proposals:
+                    print("  Unverified post-office spelling suggestions (REVIEW ONLY):")
+                    for item in proposals:
+                        print(f"   '{item['observed_text']}' -> '{item['candidate']}' "
+                              f"(similarity {item['similarity_not_confidence']:.2f})")
+                else:
+                    print("  No post-office spelling suggestions supported by visible OCR.")
     return 0
 
 

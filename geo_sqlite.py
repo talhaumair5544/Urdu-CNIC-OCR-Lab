@@ -8,6 +8,7 @@ is generated under ignored outputs/geo/, never committed to GitHub.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -188,7 +189,7 @@ def build_database(path: Path = DEFAULT_DB) -> dict[str, int]:
     tmp_path = Path(tmp.name)
     tmp.close()
     try:
-        with sqlite3.connect(tmp_path) as conn:
+        with closing(sqlite3.connect(tmp_path)) as conn:
             conn.executescript(SCHEMA)
             with conn:
                 import_source(conn)
@@ -214,7 +215,7 @@ def db_stats(conn: sqlite3.Connection) -> dict[str, int]:
 def get_stats(path: Path = DEFAULT_DB) -> dict[str, int]:
     if not Path(path).is_file():
         raise FileNotFoundError("Geo SQLite not built; run python geo_sqlite.py init")
-    with sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True) as conn:
+    with closing(sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)) as conn:
         return db_stats(conn)
 
 

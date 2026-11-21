@@ -58,6 +58,19 @@ def build_input(line_path: Path, torch, np, Image, width: int = 400, height: int
         return torch.from_numpy(arr.copy()).unsqueeze(0).unsqueeze(0)
 
 
+def forward_fast_no_dropout(model, image):
+    """One deterministic DBiLSTM pass using original trained model weights.
+
+    This experimental path bypasses upstream's five stochastic dropout passes.
+    It is NOT mathematically equivalent to official model.forward() and may
+    change recognition accuracy. Benchmark outputs before choosing deployment.
+    """
+    visual = model.FeatureExtraction(image)
+    visual = model.AdaptiveAvgPool(visual.permute(0, 3, 1, 2)).squeeze(3)
+    contextual = model.SequenceModeling(visual)
+    return model.Prediction(contextual.contiguous())
+
+
 def prepare_model_options(num_class: int):
     """Match architecture flags in the authors' official read.py."""
     return SimpleNamespace(
@@ -76,6 +89,8 @@ def main() -> int:
     parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
     parser.add_argument("--show-text", action="store_true",
                         help="Print private OCR text locally; do NOT share unredacted output")
+    parser.add_argument("--mode", choices=("official", "fast"), default="official",
+                        help="official=5 dropout/DBiLSTM passes, fast=single deterministic pass; compare accuracy")
     parser.add_argument("--threads", type=int, default=2,
                         help="CPU threads; default 2 for Android memory and thermals")
     args = parser.parse_args()
@@ -111,7 +126,11 @@ def main() -> int:
         print(f"ERROR: Could not load official Large model: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
-    print("Official UTRNet-Large HRNet/DBiLSTM/CTC model loaded on CPU.")
+    print("Official UTRNet-Large HRNet/DBiLSTM/CTC checkpoint loaded on CPU.")
+    print(f"Inference mode: {args.mode}; threads: {args.threads}")
+    if args.mode == "fast":
+        print("EXPERIMENTAL: 1 deterministic LSTM pass instead of official 5 stochastic passes.")
+        print("Accuracy may change: compare with --mode official before trusting results.")
     print("No Tesseract, no network requests, no private outputs saved.")
     for index, line in enumerate(args.line, start=1):
         try:
@@ -122,7 +141,10 @@ def main() -> int:
             torch.manual_seed(0)
             start = perf_counter()
             with torch.inference_mode():
-                output = model(img)
+                output = (
+                    forward_fast_no_dropout(model, img)
+                    if args.mode == "fast" else model(img)
+                )
                 top = output.argmax(dim=2)[0].tolist()
             elapsed_ms = (perf_counter() - start) * 1000
             decoded = ctc_decode(top, chars)

@@ -3,21 +3,27 @@
 **Status:** selected candidates only; heavy neural models are **not installed, trained, or benchmarked** yet.
 This repository is independent of SecureEntry. Never modify production software or data.
 
-## 1. Urdu back-address recognizer
+## 1. Urdu back-address recognizer — accuracy-first shortlist
 
-**Primary candidate:** PaddleOCR PP-OCRv5 multilingual recognition model
-`arabic_PP-OCRv5_mobile_rec`.
+**First benchmark candidate: UTRNet-Large** (authors' printed-Urdu high-resolution recognizer).
+- HRNet multi-scale high-resolution features + deep bidirectional LSTM + CTC prediction.
+- Official model and source: https://huggingface.co/abdur75648/UTRNet-Large and https://github.com/abdur75648/UTRNet-High-Resolution-Urdu-Text-Recognition
+- Run recognition on separately detected/cropped **Urdu text lines**, not the whole CNIC image with QR, patterns, and unrelated fields.
+- Authors' reference pipeline specifies Python 3.7/PyTorch/CUDA; this is **not plug-and-play on Android Termux/Pydroid**. Validate local inference on a supported PC and explore an independently tested ONNX conversion/native Android runtime only if necessary.
+- Original implementation/models are restricted to non-commercial research without explicit author permission. Do not integrate into commercial or production deployment before licensing.
+- UTRNet-Large has more capacity than Small but may be slower/larger. No CNIC-specific reliability is demonstrated yet.
 
-- PaddleOCR documentation explicitly lists Urdu among the supported scripts, alongside Arabic, Persian, Pashto, Sindhi, etc.
-- Pair with `PP-OCRv5_mobile_det` for text-line detection when address geometry is not yet known.
-- Input should be the **back side's detected address region**, not a low-resolution full CNIC image.
-- Test line-by-line on cropped, authorized Urdu CNIC samples; evaluate CER, WER, exact address lines.
-- If quality on actual CNIC typography is inadequate, benchmark Urdu-specific `UTRNet-Small` and a licensed Urdu TrOCR model, then consider dataset-specific fine-tuning. The public UTRNet implementation/model carries noncommercial/research licensing restrictions: do not ship commercially without permission.
-- Do not claim built-in Urdu support implies accuracy on all Nastaliq or blurred CNICs.
+**Second benchmark candidate: UTRNet-Small.**
+- Same specialist Urdu recognition research lineage, a lighter inference comparator.
+- Source: https://huggingface.co/abdur75648/UTRNet-Small
+- Use the same line crops and evaluate relative CER/WER and latency.
 
-Sources:
-- https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html
-- https://github.com/abdur75648/UTRNet-High-Resolution-Urdu-Text-Recognition
+**Third candidate: PaddleOCR v5 multilingual Urdu recognition.**
+- `arabic_PP-OCRv5_mobile_rec` includes Urdu support; can be paired with text-line detector `PP-OCRv5_mobile_det`.
+- Better documented mobile deployment route but must be benchmarked on the same CNIC lines; lighter does not necessarily mean more accurate.
+- Source: https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html
+
+**Fail-safe rule:** if text is illegible or 2 models disagree, retain observed OCR and require operator confirmation. Reference data only suggests spellings; no words or address components may be fabricated from the identity prefix.
 
 ## 2. English, digits and fixed front fields
 

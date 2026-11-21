@@ -15,7 +15,7 @@ import re
 import sqlite3
 import tempfile
 
-from reference_lookup import SOURCE, normalize, rows
+from reference_lookup import REGIONS, normalize, rows
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "outputs" / "geo" / "pakistan_geo.sqlite3"
@@ -44,6 +44,10 @@ CREATE TABLE tehsils (
 );
 CREATE INDEX tehsils_normalized_idx ON tehsils(normalized);
 CREATE INDEX tehsils_district_idx ON tehsils(district_id);
+CREATE TABLE cnic_region1 (
+  code TEXT PRIMARY KEY, historical_registration_region TEXT NOT NULL,
+  verified_by_nadra INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE cnic_prefix3 (
   code TEXT PRIMARY KEY, region TEXT NOT NULL,
   code_pattern TEXT NOT NULL, district_label TEXT NOT NULL,
@@ -94,6 +98,12 @@ def import_source(conn: sqlite3.Connection) -> dict[str, int]:
         conn.execute(
             "INSERT INTO source_files(filename,row_count) VALUES (?,?)",
             (filename, count),
+        )
+
+    for region_code, region_name in REGIONS.items():
+        conn.execute(
+            "INSERT INTO cnic_region1 VALUES(?,?,0)",
+            (region_code, region_name),
         )
 
     for serial, province, district, raw_tehsils, *_ in rows("district_tehsil.md"):
@@ -190,7 +200,7 @@ def build_database(path: Path = DEFAULT_DB) -> dict[str, int]:
 
 def db_stats(conn: sqlite3.Connection) -> dict[str, int]:
     names = (
-        "source_files", "districts", "tehsils", "cnic_prefix3",
+        "source_files", "districts", "tehsils", "cnic_region1", "cnic_prefix3",
         "chak_suffixes", "chak_aliases", "localities",
         "post_office_groups", "post_offices",
     )

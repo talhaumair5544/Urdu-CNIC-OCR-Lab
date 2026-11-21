@@ -149,7 +149,8 @@ def import_source(conn: sqlite3.Connection) -> dict[str, int]:
 
     for serial, name, english, region, district, code_hint, notes, *_ in rows("locality_names.md"):
         conn.execute(
-            "INSERT INTO localities VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO localities(id,name,normalized,english_name,region,district_label,cnic_code_hint,notes,source_file) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (int(serial), name, normalize(name), english, region, district,
              code_hint, notes, "locality_names.md"),
         )

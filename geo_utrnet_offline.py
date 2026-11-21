@@ -15,6 +15,7 @@ import sys
 from time import perf_counter
 
 from geo_scan import scan_ocr_text
+from geo_cross_check import compare_named_addresses, print_review
 from geo_sqlite import DEFAULT_DB, get_stats
 from smart_hybrid_utrnet import (
     check_disagreements, infer_one, load_checkpoint, triage_line, visible_numbers,
@@ -163,6 +164,13 @@ def main() -> int:
             print("  NO FIELD APPROVED; original image review required.")
         del small
         gc.collect()
+
+        # Compare automatically by *documented* crop filenames:
+        # current_1/current_2 and permanent_1/permanent_2.
+        # This is review-only; numbers may legitimately differ between addresses.
+        cross_report = compare_named_addresses(args.line, reports, db=args.db)
+        print("=== OFFLINE GEO CROSS-ADDRESS REVIEW ===")
+        print_review(cross_report, show_text=args.show_text)
 
         if args.with_large:
             chosen = [

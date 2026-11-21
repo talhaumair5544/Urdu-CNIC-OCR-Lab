@@ -16,6 +16,9 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent
 DEFAULT_UPSTREAM = ROOT / "models" / "upstream" / "UTRNet"
 DEFAULT_WEIGHTS = ROOT / "models" / "utrnet-large" / "best_norm_ED.pth"
+# All width candidates are divisible by eight: UTRNet-Large HRNet uses 2/4/8
+# parallel scale paths. Other widths may cause tensor shape mismatches.
+SUPPORTED_WIDTHS = (192, 256, 320, 400)
 
 
 def glyphs_from_file(path: Path) -> str:
@@ -42,7 +45,13 @@ def ctc_decode(indices: list[int], vocabulary: str) -> str:
 
 
 def build_input(line_path: Path, torch, np, Image, width: int = 400, height: int = 32):
-    """Replicate upstream read.py's mirror, BICUBIC resize and border pad."""
+    """Replicate upstream read.py mirror, resizing, normalization and right pad.
+
+    Width=400 is the official reference; smaller multiples-of-eight are
+    EXPERIMENTAL and may degrade Urdu recognition.
+    """
+    if width not in SUPPORTED_WIDTHS or height != 32:
+        raise ValueError("Use height 32 and one of the supported experimental widths.")
     with Image.open(line_path) as opened:
         img = opened.convert("L")
         img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
@@ -93,12 +102,14 @@ def forward_fast_profiled(model, image, clock=perf_counter):
     return prediction, times
 
 
-def prepare_model_options(num_class: int):
+def prepare_model_options(num_class: int, img_width: int = 400):
     """Match architecture flags in the authors' official read.py."""
+    if img_width not in SUPPORTED_WIDTHS:
+        raise ValueError("Unsupported experimental image width")
     return SimpleNamespace(
         FeatureExtraction="HRNet", SequenceModeling="DBiLSTM", Prediction="CTC",
         input_channel=1, output_channel=32, hidden_size=256,
-        num_class=num_class, device="cpu", imgH=32, imgW=400,
+        num_class=num_class, device="cpu", imgH=32, imgW=img_width,
         batch_max_length=100, num_fiducial=20,
     )
 
@@ -117,6 +128,11 @@ def main() -> int:
                         help="official=5 dropout/DBiLSTM passes, fast=single deterministic pass; compare accuracy")
     parser.add_argument("--profile", action="store_true",
                         help="Show fast-mode HRNet, pooling, DBiLSTM and CTC head timings")
+    parser.add_argument("--img-width", type=int, choices=SUPPORTED_WIDTHS, default=400,
+                        help="Line input width in pixels; 400 is official, others experimental")
+    parser.add_argument("--compare-widths", type=int, nargs="+", metavar="WIDTH",
+                        help="Compare widths (e.g. 400 320 256) in one model session. "
+                             "400-pixel original is always benchmarked first.")
     parser.add_argument("--threads", type=int, default=2,
                         help="CPU threads; default 2 for Android memory and thermals")
     args = parser.parse_args()
@@ -124,6 +140,16 @@ def main() -> int:
         parser.error("--threads must be 1..16")
     if args.profile and args.mode != "fast":
         parser.error("--profile requires --mode fast")
+    if args.compare_widths and args.mode != "fast":
+        parser.error("--compare-widths requires --mode fast")
+    if args.compare_widths:
+        invalid = [w for w in args.compare_widths if w not in SUPPORTED_WIDTHS]
+        if invalid:
+            parser.error(f"Unsupported experimental widths: {invalid}")
+        if len(args.compare_widths) != len(set(args.compare_widths)):
+            parser.error("--compare-widths contains duplicate widths")
+    widths = ([400] + [w for w in args.compare_widths if w != 400]
+              if args.compare_widths else [args.img_width])
     if args.prefix5:
         from prefix5_hints import hint_for_prefix5
         try:
@@ -148,7 +174,7 @@ def main() -> int:
         chars = glyphs_from_file(args.upstream / "UrduGlyphs.txt")
         sys.path.insert(0, str(args.upstream))
         from model import Model  # Official author code, no model architecture changes.
-        opts = prepare_model_options(len(chars) + 1)  # + CTC blank.
+        opts = prepare_model_options(len(chars) + 1, img_width=widths[0])  # + CTC blank.
         model = Model(opts).to("cpu")
         # Never deserialize arbitrary Python objects from an untrusted model.
         state = torch.load(str(args.weights), map_location="cpu", weights_only=True)
@@ -167,46 +193,63 @@ def main() -> int:
         print("Accuracy may change: compare with --mode official before trusting results.")
     print("No Tesseract, no network requests, no private outputs saved.")
     for index, line in enumerate(args.line, start=1):
-        try:
-            img = build_input(line, torch, np, Image)
-            # Original model has stochastic temporal dropout even in eval.
-            # Seed each call for reproducible single-sample benchmarks.
-            np.random.seed(0)
-            torch.manual_seed(0)
-            start = perf_counter()
-            stages = None
-            with torch.inference_mode():
-                if args.profile:
-                    output, stages = forward_fast_profiled(model, img)
-                else:
-                    output = (
-                        forward_fast_no_dropout(model, img)
-                        if args.mode == "fast" else model(img)
-                    )
-                top = output.argmax(dim=2)[0].tolist()
-            elapsed_ms = (perf_counter() - start) * 1000
-            decoded = ctc_decode(top, chars)
-        except Exception as exc:
-            print(f"Line {index}: ERROR ({type(exc).__name__}): {exc}")
-            return 2
-        print(f"Line {index}: {len(decoded)} characters, {elapsed_ms:.1f} ms CPU inference")
-        if stages is not None:
-            print("  PROFILE fast-mode stage timings:")
-            for stage, ms in stages.items():
-                print(f"    {stage}: {ms:.1f} ms")
-            print("  Timings exclude model load and image preprocessing.")
-        if args.show_text:
-            print("  PRIVATE OCR:", decoded if decoded else "[empty result]")
-            if args.prefix5:
-                from post_office_review import suggested_post_offices
-                proposals = suggested_post_offices(decoded, args.prefix5)
-                if proposals:
-                    print("  Unverified post-office spelling suggestions (REVIEW ONLY):")
-                    for item in proposals:
-                        print(f"   '{item['observed_text']}' -> '{item['candidate']}' "
-                              f"(similarity {item['similarity_not_confidence']:.2f})")
-                else:
-                    print("  No post-office spelling suggestions supported by visible OCR.")
+        baseline_400 = None
+        baseline_time_ms = None
+        for width in widths:
+            try:
+                img = build_input(line, torch, np, Image, width=width)
+                # Original evaluation path has stochastic temporal dropout.
+                # Seed for a reproducible single-sample benchmark.
+                np.random.seed(0)
+                torch.manual_seed(0)
+                start = perf_counter()
+                stages = None
+                with torch.inference_mode():
+                    if args.profile:
+                        output, stages = forward_fast_profiled(model, img)
+                    else:
+                        output = (
+                            forward_fast_no_dropout(model, img)
+                            if args.mode == "fast" else model(img)
+                        )
+                    top = output.argmax(dim=2)[0].tolist()
+                elapsed_ms = (perf_counter() - start) * 1000
+                decoded = ctc_decode(top, chars)
+            except Exception as exc:
+                print(f"Line {index}, width {width}: ERROR ({type(exc).__name__}): {exc}")
+                return 2
+
+            print(f"Line {index}, width {width}: {len(decoded)} characters, "
+                  f"{elapsed_ms:.1f} ms CPU inference")
+            if width == 400 and args.compare_widths:
+                baseline_400 = decoded
+                baseline_time_ms = elapsed_ms
+                print("  Original width-400 reference for exact-text comparison")
+            elif args.compare_widths and baseline_400 is not None:
+                same_text = decoded == baseline_400
+                factor = baseline_time_ms / elapsed_ms if elapsed_ms > 0 else 0
+                print(f"  Same OCR text as width 400: {same_text}; "
+                      f"observed speed ratio: {factor:.2f}x")
+                if not same_text:
+                    print("  WARNING: output changed; verify against actual image, "
+                          "do not auto-select this width.")
+            if stages is not None:
+                print("  PROFILE fast-mode stage timings:")
+                for stage, ms in stages.items():
+                    print(f"    {stage}: {ms:.1f} ms")
+                print("  Timings exclude model load and image preprocessing.")
+            if args.show_text:
+                print("  PRIVATE OCR:", decoded if decoded else "[empty result]")
+                if args.prefix5:
+                    from post_office_review import suggested_post_offices
+                    proposals = suggested_post_offices(decoded, args.prefix5)
+                    if proposals:
+                        print("  Unverified post-office spelling suggestions (REVIEW ONLY):")
+                        for item in proposals:
+                            print(f"   '{item['observed_text']}' -> '{item['candidate']}' "
+                                  f"(similarity {item['similarity_not_confidence']:.2f})")
+                    else:
+                        print("  No post-office spelling suggestions supported by visible OCR.")
     return 0
 
 

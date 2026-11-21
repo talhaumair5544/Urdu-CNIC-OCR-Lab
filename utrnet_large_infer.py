@@ -102,6 +102,20 @@ def forward_fast_profiled(model, image, clock=perf_counter):
     return prediction, times
 
 
+def select_benchmark_widths(img_width: int = 400,
+                            compare_widths: list[int] | None = None) -> list[int]:
+    """Select repeat-free widths and put the 400px baseline first."""
+    if img_width not in SUPPORTED_WIDTHS:
+        raise ValueError(f"Unsupported input width {img_width}; choose {SUPPORTED_WIDTHS}")
+    if not compare_widths:
+        return [img_width]
+    if any(width not in SUPPORTED_WIDTHS for width in compare_widths):
+        raise ValueError("Unsupported comparison width; use multiples supported by HRNet")
+    if len(compare_widths) != len(set(compare_widths)):
+        raise ValueError("Duplicate comparison widths are not allowed")
+    return [400] + [width for width in compare_widths if width != 400]
+
+
 def prepare_model_options(num_class: int, img_width: int = 400):
     """Match architecture flags in the authors' official read.py."""
     if img_width not in SUPPORTED_WIDTHS:
@@ -142,14 +156,10 @@ def main() -> int:
         parser.error("--profile requires --mode fast")
     if args.compare_widths and args.mode != "fast":
         parser.error("--compare-widths requires --mode fast")
-    if args.compare_widths:
-        invalid = [w for w in args.compare_widths if w not in SUPPORTED_WIDTHS]
-        if invalid:
-            parser.error(f"Unsupported experimental widths: {invalid}")
-        if len(args.compare_widths) != len(set(args.compare_widths)):
-            parser.error("--compare-widths contains duplicate widths")
-    widths = ([400] + [w for w in args.compare_widths if w != 400]
-              if args.compare_widths else [args.img_width])
+    try:
+        widths = select_benchmark_widths(args.img_width, args.compare_widths)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.prefix5:
         from prefix5_hints import hint_for_prefix5
         try:

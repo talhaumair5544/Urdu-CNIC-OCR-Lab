@@ -1,4 +1,5 @@
 """Geo SQLite + fuzzy + opt-in approval tests. No personal identity records."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -33,7 +34,7 @@ class GeoSQLiteOfflineTests(unittest.TestCase):
         self.assertEqual(get_stats(self.db), self.counts)
 
     def test_database_preserves_uncertified_sources_and_exact_relations(self):
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn:
             source = conn.execute(
                 "SELECT trust_level FROM source_files WHERE filename=?",
                 ("district_tehsil.md",),
@@ -101,14 +102,18 @@ class GeoSQLiteOfflineTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name)/"approved").exists())
 
     def test_rejection_never_saves(self):
+        # Separate directory from the successful-save test. Alphabetically,
+        # that test executes first; reuse previously caused a false failure.
+        rejected_dir = Path(self.tmp.name) / "approved_rejected_only"
+        self.assertFalse(rejected_dir.exists())
         responses = iter(["current", "بہاولنگر", "0", "NO"])
         with self.assertRaises(ValueError):
             interactive_review(
                 db=self.db, save=True, input_func=lambda _="": next(responses),
                 output_func=lambda *args: None,
-                save_root=Path(self.tmp.name)/"approved",
+                save_root=rejected_dir,
             )
-        self.assertFalse((Path(self.tmp.name)/"approved").exists())
+        self.assertFalse(rejected_dir.exists())
 
     def test_only_per_field_verified_then_save_writes_ignored_private_file(self):
         out = Path(self.tmp.name)/"approved"

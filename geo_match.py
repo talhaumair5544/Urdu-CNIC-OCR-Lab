@@ -8,6 +8,7 @@ itself establish the person's address.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from difflib import SequenceMatcher
 import json
 from pathlib import Path
@@ -86,7 +87,7 @@ def suggestions(
     path = Path(db).resolve()
     if not path.is_file():
         raise FileNotFoundError("Build local database first: python geo_sqlite.py init")
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
         entries = _collect(conn, kind)
     matches = []
     # A supplied district context can filter post offices, tehsils, cities.

@@ -126,10 +126,13 @@ def cpu_vision_test(model: str, timeout: int, *, client=None, output=print) -> b
     seconds = round(perf_counter() - started, 2)
     output(f"CPU_VISION_OK: elapsed={seconds}s; "
            f"response_chars={len(raw)}; 15s_target={'MET' if seconds <= 15 else 'EXCEEDED'}")
+    recognized = "TEST" in raw.upper()
     output("Artificial TEST transcription recognizable:",
-           "YES" if "TEST" in raw.upper() else "NOT_CONFIRMED")
+           "YES" if recognized else "NOT_CONFIRMED")
     output("No original CNIC character, number or address verified.")
-    return True
+    if not recognized:
+        output("CPU_VISION_UNVERIFIED: image transcription did not match synthetic text.")
+    return recognized
 
 
 def main() -> int:

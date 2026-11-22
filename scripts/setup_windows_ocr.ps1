@@ -10,6 +10,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows_ocr.ps
 param([switch]$WithUrdu, [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root

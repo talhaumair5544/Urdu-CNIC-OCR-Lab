@@ -288,7 +288,9 @@ def run_scan(*, scope: str, model: str, front: Path | None,
             # Do not print OCR text or base64 from errors.
             print(f"  LOCAL MODEL ERROR ({type(exc).__name__}); "
                   "no data automatically accepted.")
-            continue
+            print("  STOPPED AFTER FIRST FAILURE to avoid repeated 90-second requests.")
+            print("  NEXT: run synthetic-only ollama_vision_runtime_probe.py to classify cause.")
+            return 2
     print(f"\nFinished seven-field optional OCR benchmark in "
           f"{perf_counter()-starts:.1f}s. "
           "This is NOT a verified identity or address.")

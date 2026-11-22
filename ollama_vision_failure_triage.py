@@ -31,7 +31,7 @@ ERROR_CLUES = {
     "MEMORY_ALLOCATION": ("memory", "out of memory", "allocation", "allocate", "oom"),
     "MODEL_LOAD": ("load model", "loading model", "unable to load", "failed to load"),
     "RUNNER_CRASH": ("runner", "exited", "terminated", "crash", "llama-server"),
-    "VISION_ENCODER": ("vision", "image", "projector", "mmproj", "encoder"),
+    "VISION_ENCODER": ("vision encoder", "image encoder", "vision projector", "mmproj", "projector", "encoder"),
     "MODEL_FORMAT": ("gguf", "architecture", "tensor", "unsupported model"),
     "REQUEST_OPTION": ("think", "option", "parameter", "context length", "num_ctx"),
     "GPU_BACKEND": ("cuda", "vulkan", "rocm", "gpu", "device", "driver"),
@@ -197,7 +197,7 @@ def triage(model: str, timeout: int, output=print, *, client=None) -> bool:
             output("DIAGNOSIS: Model cannot complete even a text-only request. "
                    "Investigate model runner, memory, Ollama server logs.")
         elif mode == "image-minimal":
-            output("DIAGNOSIS: text-only worked, synthetic image failed even "
+            output("DIAGNOSIS: text-only worked, minimal synthetic image failed even "
                    "without OCR Lab options. Investigate vision runner/encoder.")
         else:
             output("DIAGNOSIS: minimal synthetic image worked, but OCR Lab "

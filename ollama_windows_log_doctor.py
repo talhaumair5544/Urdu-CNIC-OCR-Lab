@@ -20,21 +20,21 @@ import sys
 
 SERVER_LOG_NAME = re.compile(r"^server(?:-[0-9]+)?\.log$", re.I)
 TIME_RE = re.compile(
-    r"\\btime=([0-9]{4}-[0-9]{2}-[0-9]{2}T"
+    r"\btime=([0-9]{4}-[0-9]{2}-[0-9]{2}T"
     r"[0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r"(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)"
+    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)"
 )
 # Go Gin HTTP access-log records (common on Ollama Windows):
 # [GIN] 2026/11/22 - 12:34:56 | 500 | 6.29s | 127.0.0.1 | POST "/api/chat"
 GIN_TIME_RE = re.compile(
-    r"\\[GIN\\]\\s*([0-9]{4}/[0-9]{2}/[0-9]{2})"
-    r"\\s*-\\s*([0-9]{2}:[0-9]{2}:[0-9]{2})",
+    r"\[GIN\]\s*([0-9]{4}/[0-9]{2}/[0-9]{2})"
+    r"\s*-\s*([0-9]{2}:[0-9]{2}:[0-9]{2})",
     re.I,
 )
-GIN_STATUS_RE = re.compile(r"\\|\\s*([1-5][0-9]{2})\\s*\\|")
+GIN_STATUS_RE = re.compile(r"\|\s*([1-5][0-9]{2})\s*\|")
 ISO_ANYWHERE_RE = re.compile(
     r"(?<![0-9])([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r"(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)(?![0-9])"
+    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)(?![0-9])"
 )
 
 def extract_log_timestamp(line: str, *, now: datetime) -> tuple[datetime | None, str]:
@@ -137,18 +137,18 @@ def safe_event(line: str, *, now: datetime, hours: int) -> dict | None:
 
     gin_http = GIN_STATUS_RE.search(line) if log_format == "GIN_ACCESS" else None
     gin_status = int(gin_http.group(1)) if gin_http else None
-    go_http500 = re.search(r"\\bhttp\\.status=500\\b", line) is not None
+    go_http500 = re.search(r"\bhttp\.status=500\b", line) is not None
     if not LOG_ERROR_SIGNAL.search(line) and gin_status != 500 and not go_http500:
         return None
     kinds = list(classify_line(line))
     if gin_status == 500 or go_http500:
         kinds.append("HTTP_500")
         # This is a failed request, NOT a diagnosed vision encoder failure.
-        if re.search(r'POST\\s+["\\\']?/api/chat\\b', line, re.I) or (
+        if re.search(r'POST\s+["\\']?/api/chat\b', line, re.I) or (
             go_http500 and "/api/chat" in line
         ):
             kinds.append("HTTP_CHAT_500")
-    severity_match = re.search(r"\\blevel=(ERROR|WARN|INFO|DEBUG)\\b", line, re.I)
+    severity_match = re.search(r"\blevel=(ERROR|WARN|INFO|DEBUG)\b", line, re.I)
     severity = (
         severity_match.group(1).upper()
         if severity_match else ("HTTP_ERROR" if gin_status == 500 else "UNSPECIFIED")

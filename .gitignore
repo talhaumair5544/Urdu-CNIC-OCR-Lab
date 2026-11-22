@@ -23,3 +23,5 @@ __pycache__/
 *.sqlite3-*
 *.db
 *.db-*
+.venv/
+*.partial

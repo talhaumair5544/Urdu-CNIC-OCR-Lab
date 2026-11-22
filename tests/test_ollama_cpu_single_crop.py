@@ -157,6 +157,7 @@ class CpuSingleCropSyntheticTests(unittest.TestCase):
             "message": {"content": ""},
         })
         self.assertFalse(ok)
+        self.assertIn("SINGLE_CROP_EMPTY", output)
         self.assertIn("response_chars=0", output)
 
     def test_timeout_limit_rejected(self):

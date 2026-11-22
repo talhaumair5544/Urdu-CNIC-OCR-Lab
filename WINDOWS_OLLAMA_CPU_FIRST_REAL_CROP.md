@@ -22,8 +22,10 @@ cd /d C:\Urdu-CNIC-OCR-Lab && git pull --ff-only && .venv\Scripts\python.exe -m 
 ```
 
 The scanner chooses the **latest validated front three-box session**,
-then opens only its `name` crop. It does NOT read the father name,
-identity digits, back addresses or full original images. The request
+validates its manifest, and sends **only the selected `name` crop**
+for Ollama inference. The validation may inspect metadata of other
+front crops, but none of those other image bytes are sent to the model.
+The request
 uses the same CPU-only approach as the successful synthetic probe:
 - Local Ollama `http://127.0.0.1:11434/api/chat` only, proxy disabled.
 - `options.num_gpu=0` applies **to this request only**.

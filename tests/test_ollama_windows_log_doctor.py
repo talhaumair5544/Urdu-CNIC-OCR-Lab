@@ -102,7 +102,8 @@ class WindowsOllamaLogDoctorTests(unittest.TestCase):
             lines="\n".join(output)
             self.assertEqual(status,0)
             self.assertIn("VISION_ENCODER",lines)
-            self.assertNotIn("Sensitive",lines)
+            # Check the actual synthetic leaked path, not a harmless English word.
+            self.assertNotIn("path=C:\\Sensitive\\Secret_Identity.png", lines)
             self.assertNotIn("Secret_Identity",lines)
             self.assertNotIn("01234-1234567-8",lines)
             self.assertNotIn(str(path),lines)

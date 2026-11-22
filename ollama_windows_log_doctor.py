@@ -211,7 +211,7 @@ def summarize_logs(logfiles: list[Path], *, hours: int,
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     output("=== OLLAMA WINDOWS VISION ERROR / READ-ONLY LOG DOCTOR ===")
-    output("Sensitive paths and raw log text NEVER displayed or uploaded.")
+    output("Raw server log paths and entries NEVER displayed or uploaded.")
     output(f"Checked log files: {len(logfiles)}, recent window: {hours} hours")
     if not logfiles:
         output("NO_SERVER_LOG_FOUND: Ollama may be running under another account")

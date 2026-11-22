@@ -12,7 +12,6 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
-import re
 from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
@@ -21,9 +20,9 @@ from tkinter import filedialog, messagebox
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_ROOT = ROOT / "outputs" / "multi_box_crops"
-DEFAULT_IMAGE = Path(
-    r"C:\Users\Talha\Downloads\New folder (2)\WhatsApp Image 2026-11-17 at 9.37.18 AM.jpeg"
-)
+# The card image path is supplied ONLY on the user's PC via --image.
+# Never commit a person's local Windows username or private image filename.
+DEFAULT_IMAGE = None
 
 # Fixed six-step order, so numbered screenshot can be interpreted reliably.
 STEPS = tuple(
@@ -516,7 +515,7 @@ def main() -> int:
     candidate = args.image if args.image is not None else DEFAULT_IMAGE
     if args.image is not None and not candidate.is_file():
         p.error(f"Image missing on this PC: {candidate}")
-    start_file = candidate if candidate.is_file() else None
+    start_file = candidate if candidate is not None and candidate.is_file() else None
     root = tk.Tk()
     SixBoxCropApp(root, start_file)
     root.mainloop()

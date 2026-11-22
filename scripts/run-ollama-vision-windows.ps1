@@ -14,6 +14,9 @@ param(
     [switch]$NoPull
 )
 $ErrorActionPreference = 'Stop'
+# Force all CLI operations to the LOCAL daemon even if the user has OLLAMA_HOST set remotely.
+$env:OLLAMA_HOST = '127.0.0.1:11434'
+Add-Type -AssemblyName System.Net.Http
 $lab = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $python = Join-Path $lab '.venv\Scripts\python.exe'
 $vision = Join-Path $lab 'ollama_vision_cnic_offline.py'
@@ -84,21 +87,12 @@ function Get-LocalOllamaJson([string]$Endpoint) {
 $health = Get-LocalOllamaJson '/api/version'
 if (-not $health) {
     Write-Host 'Ollama local service not running. Starting ollama serve on loopback only...'
-    $oldHost = [Environment]::GetEnvironmentVariable('OLLAMA_HOST','Process')
-    $env:OLLAMA_HOST = '127.0.0.1:11434'
     try {
         Start-Process -FilePath $cli -ArgumentList 'serve' -WindowStyle Hidden | Out-Null
     }
     catch {
         Write-Host 'ERROR: Failed to start local Ollama service.' -ForegroundColor Red
         exit 2
-    }
-    finally {
-        if ($null -eq $oldHost) {
-            [Environment]::SetEnvironmentVariable('OLLAMA_HOST', $null, 'Process')
-        } else {
-            $env:OLLAMA_HOST = $oldHost
-        }
     }
     # A short readiness check; never attempt inference until local API responds.
     for ($i = 0; $i -lt 25; $i++) {

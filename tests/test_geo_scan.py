@@ -45,6 +45,17 @@ class GeoTextScanTests(unittest.TestCase):
             for x in report["detected_observations"]
         ))
 
+    def test_misrecognized_locality_label_is_extracted_without_inventing_place(self):
+        for prefix in ("بستی", "بسستی", "ببستی"):
+            raw = prefix + " نمونہ کالونی، ڈاک خانہ نامعلوم"
+            report = scan_ocr_text(raw, db=self.db)
+            observations = [entry for entry in report["detected_observations"]
+                            if entry["field"] == "locality"]
+            self.assertEqual(len(observations), 1)
+            self.assertEqual(observations[0]["observed_ocr"], "نمونہ کالونی")
+            self.assertEqual(report["original_ocr_unchanged"], raw)
+            self.assertTrue(observations[0]["requires_image_verification"])
+
     def test_bad_input_and_numerals(self):
         with self.assertRaises(ValueError):
             scan_ocr_text("", db=self.db)

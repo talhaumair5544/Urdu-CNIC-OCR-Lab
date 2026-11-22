@@ -1,0 +1,195 @@
+"""No real ID photos: CPU-only single validated crop OCR unit tests."""
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.error import HTTPError
+import unittest
+
+from PIL import Image
+
+from ollama_cpu_single_crop import cpu_crop_payload, run_single_cpu_crop
+
+
+def fake_png_bytes() -> bytes:
+    stream = io.BytesIO()
+    Image.new("RGB", (220, 70), "white").save(stream, format="PNG")
+    return stream.getvalue()
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.data = json.dumps(payload).encode("utf-8")
+    def __enter__(self): return self
+    def __exit__(self, *args): return None
+    def read(self, size): return self.data[:size]
+
+
+class FakeClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+    def open(self, request, timeout):
+        self.requests.append((
+            request.full_url, request.get_method(),
+            json.loads(request.data.decode("utf-8")), timeout,
+        ))
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return FakeResponse(response)
+
+
+def simulate(field: str, reply: dict | Exception, *,
+             show_text: bool = False, installed: bool = True):
+    with TemporaryDirectory() as temp:
+        filename = Path(temp)/"selected.png"
+        filename.write_bytes(fake_png_bytes())
+        client = FakeClient([reply])
+        result_lines = []
+        with patch("ollama_cpu_single_crop.local_request", return_value={
+            "models": [{"model": "qwen3-vl:2b-instruct"}] if installed else [],
+        }):
+            good = run_single_cpu_crop(
+                field=field, model="qwen3-vl:2b-instruct",
+                opener=client, selected_paths={field: filename},
+                show_text=show_text, timeout_seconds=60,
+                output=lambda *args: result_lines.append(" ".join(map(str, args))),
+            )
+        return good, "\n".join(result_lines), client.requests
+
+
+class CpuSingleCropSyntheticTests(unittest.TestCase):
+    def test_cpu_options_minimal_and_no_think_or_ctx(self):
+        payload = cpu_crop_payload("name", "qwen3-vl:2b-instruct", fake_png_bytes())
+        self.assertEqual(payload["options"]["num_gpu"], 0)
+        self.assertNotIn("think", payload)
+        self.assertNotIn("num_ctx", payload["options"])
+        self.assertNotIn("top_k", payload["options"])
+        self.assertEqual(len(payload["messages"][0]["images"]), 1)
+
+    def test_urdu_options_and_prompt(self):
+        payload = cpu_crop_payload("current_2", "qwen3-vl:2b-instruct", fake_png_bytes())
+        self.assertEqual(payload["options"]["num_gpu"], 0)
+        self.assertEqual(payload["options"]["num_predict"], 160)
+        self.assertIn("اردو", payload["messages"][0]["content"])
+        self.assertNotIn("current_1", str(payload))
+
+    def test_invalid_model_and_bad_image_rejected(self):
+        with self.assertRaises(ValueError):
+            cpu_crop_payload("name", "qwen3-vl:235b-cloud", fake_png_bytes())
+        with self.assertRaises(ValueError):
+            cpu_crop_payload("wrong_field", "qwen3-vl:2b-instruct", fake_png_bytes())
+        with self.assertRaises(ValueError):
+            cpu_crop_payload("name", "qwen3-vl:2b-instruct", b"bad image")
+
+    def test_single_success_exactly_one_local_request(self):
+        ok, output, requests = simulate("name", {
+            "message": {"role": "assistant", "content": "EXAMPLE NAME"},
+            "total_duration": 3_000_000_000,
+        })
+        self.assertTrue(ok)
+        self.assertEqual(len(requests), 1)
+        url, method, payload, timeout = requests[0]
+        self.assertEqual(url, "http://127.0.0.1:11434/api/chat")
+        self.assertEqual(method, "POST")
+        self.assertEqual(timeout, 60)
+        self.assertEqual(payload["options"]["num_gpu"], 0)
+        self.assertIn("SINGLE_CROP_OK", output)
+        self.assertIn("PRIVATE OCR HIDDEN", output)
+        self.assertNotIn("EXAMPLE NAME", output)
+
+    def test_show_text_is_opt_in_only(self):
+        ok, output, requests = simulate(
+            "name", {"message": {"content": "EXAMPLE NAME"}},
+            show_text=True,
+        )
+        self.assertTrue(ok)
+        self.assertIn("OCR: EXAMPLE NAME", output)
+
+    def test_identity_digits_never_printed_even_with_show_text(self):
+        fake_id = "12345-1234567-1"
+        ok, output, requests = simulate(
+            "cnic", {"message": {"content": fake_id}},
+            show_text=True,
+        )
+        self.assertTrue(ok)
+        self.assertNotIn(fake_id, output)
+        self.assertIn("XXXXX-XXXXXXX-X", output)
+
+    def test_urdu_back_field_remains_separate(self):
+        ok, output, requests = simulate(
+            "permanent_2", {"message": {"content": "مثالی گاؤں"}},
+        )
+        self.assertTrue(ok)
+        self.assertIn("Urdu script detected: True", output)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][2]["options"]["num_gpu"], 0)
+        self.assertNotIn("مثالی گاؤں", output)
+
+    def test_http_500_error_never_leaks_private_server_details(self):
+        fake_private = "C:\\SensitivePath\\secret_id_file.png"
+        response = HTTPError(
+            "http://127.0.0.1:11434/api/chat",
+            500, "error", {},
+            io.BytesIO(json.dumps({
+                "error": "out of memory while loading " + fake_private,
+            }).encode("utf-8")),
+        )
+        ok, output, requests = simulate("name", response)
+        self.assertFalse(ok)
+        self.assertIn("SINGLE_CROP_FAILED: HTTP=500", output)
+        self.assertIn("INSUFFICIENT_RAM_OR_VRAM", output)
+        self.assertNotIn("SensitivePath", output)
+        self.assertNotIn("secret_id_file.png", output)
+
+    def test_missing_model_means_no_private_inference(self):
+        ok, output, requests = simulate(
+            "name", {"message":{"content":"unused"}}, installed=False,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(requests, [])
+        self.assertIn("MODEL NOT INSTALLED", output)
+
+    def test_empty_model_text_is_not_counted_as_success(self):
+        ok, output, requests = simulate("name", {
+            "message": {"content": ""},
+        })
+        self.assertFalse(ok)
+        self.assertIn("response_chars=0", output)
+
+    def test_timeout_limit_rejected(self):
+        with self.assertRaises(ValueError):
+            run_single_cpu_crop("name", "qwen3-vl:2b-instruct", timeout_seconds=999)
+        with self.assertRaises(ValueError):
+            run_single_cpu_crop("name", "qwen3-vl:2b-instruct", timeout_seconds=1)
+
+    def test_real_crop_session_path_selection_is_role_scoped(self):
+        with TemporaryDirectory() as temp:
+            name = Path(temp)/"name.png"
+            name.write_bytes(fake_png_bytes())
+            father = Path(temp)/"father.png"
+            father.write_bytes(b"DO NOT READ")
+            client = FakeClient([{"message": {"content": "EXAMPLE NAME"}}])
+            lines = []
+            with patch("ollama_cpu_single_crop.local_request", return_value={
+                "models":[{"model":"qwen3-vl:2b-instruct"}],
+            }), patch("ollama_cpu_single_crop.find_images",
+                      return_value={"name": name, "father": father}) as selected, \
+                 patch.object(Path, "read_bytes", autospec=True,
+                              side_effect=lambda p: fake_png_bytes()
+                              if p.name == "name.png" else
+                              (_ for _ in ()).throw(AssertionError("Read other field"))) as read:
+                result = run_single_cpu_crop(
+                    "name", "qwen3-vl:2b-instruct", opener=client,
+                    output=lambda *a: lines.append(" ".join(map(str,a))),
+                )
+            self.assertTrue(result)
+            selected.assert_called_once_with(scope="front")
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(len(client.requests), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

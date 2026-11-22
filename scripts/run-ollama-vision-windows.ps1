@@ -39,6 +39,27 @@ $paths = @(
 if ($env:ProgramFiles -and (Test-Path Env:'ProgramFiles(x86)')) {
     $paths += (Join-Path ${env:ProgramFiles(x86)} 'Ollama\ollama.exe')
 }
+# winget may register Ollama under a DIFFERENT user profile. Check the
+# Windows Uninstall registry InstallLocation, instead of guessing username.
+$registryFolders = @(
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+)
+$registeredInstall = @()
+foreach ($registryFolder in $registryFolders) {
+    if (-not (Test-Path -LiteralPath $registryFolder)) { continue }
+    foreach ($key in @(Get-ChildItem -LiteralPath $registryFolder -ErrorAction SilentlyContinue)) {
+        $info = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+        if (-not $info -or $info.DisplayName -notlike '*Ollama*') { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$info.InstallLocation)) { continue }
+        $dir = [string]$info.InstallLocation
+        $dir = $dir.Trim().Trim('"')
+        $registeredInstall += $dir
+        Write-Host ('Winget/registry Ollama install folder: ' + $dir)
+        $paths += (Join-Path $dir 'ollama.exe')
+    }
+}
 $cli = $null
 foreach ($candidate in $paths) {
     if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
@@ -51,9 +72,18 @@ if (-not $cli) {
     if ($onPath) { $cli = $onPath.Source }
 }
 if (-not $cli) {
-    Write-Host 'OLLAMA.EXE NOT FOUND. The 17 OCR tests passed, but Ollama CLI is not installed or accessible.' -ForegroundColor Yellow
-    Write-Host 'Install/update it from OFFICIAL page: https://ollama.com/download/windows'
-    Write-Host 'Then open Ollama from Start Menu and rerun the SAME command.'
+    Write-Host 'OLLAMA.EXE MISSING even though winget may report a registered installation.' -ForegroundColor Yellow
+    foreach ($dir in ($registeredInstall | Select-Object -Unique)) {
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            Write-Host ('Existing registered directory: ' + $dir)
+            $contents = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+                          Select-Object -First 15 -ExpandProperty Name)
+            Write-Host ('Files in registered directory: ' + ($contents -join ', '))
+        } else {
+            Write-Host ('Registered install directory does not exist: ' + $dir)
+        }
+    }
+    Write-Host 'Official repair installer: https://ollama.com/download/windows'
     Write-Host 'No private photo was accessed, no model was downloaded.'
     exit 2
 }

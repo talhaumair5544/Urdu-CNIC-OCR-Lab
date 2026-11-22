@@ -28,7 +28,7 @@ LABELS = {
 CHAK_RE = re.compile(
     r"(?:چک\s*)?(?:نمبر|نبر|نمر)\s*([0-9۰-۹٠-٩]{1,6})\s*([\u0600-\u06ff]+)?"
 )
-LOCALITY_RE = re.compile(r"(?:بستی|لبتی|کالونی|کالوفی)\s+(.+)")
+LOCALITY_RE = re.compile(r"(?:بستی|بسستی|ببستی|لبتی|کالونی|کالوفی)\s+(.+)")
 
 
 def scan_ocr_text(raw: str, db: Path = DEFAULT_DB, limit: int = 3) -> dict:

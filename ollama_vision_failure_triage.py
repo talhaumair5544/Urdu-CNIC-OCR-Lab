@@ -37,6 +37,7 @@ ERROR_CLUES = {
     "GPU_BACKEND": ("cuda", "vulkan", "rocm", "gpu", "device", "driver"),
     "FILE_OR_PERMISSION": ("permission", "access denied", "file not found"),
     "TIMEOUT": ("timeout", "timed out"),
+    "PREDICTION_ABORTED": ("prediction aborted", "token repeat limit reached", "token repetition limit"),
 }
 
 

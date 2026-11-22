@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from io import BytesIO
 import json
 from pathlib import Path
 import socket
@@ -18,12 +19,43 @@ from time import perf_counter
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from PIL import Image, ImageEnhance, UnidentifiedImageError
+
 from ollama_vision_cnic_offline import (
     ALLOWED_MODELS, FIELDS, HOST, URDU_KEYS, assessment, find_images,
     installed_models, local_request, make_prompt, parse_vision_text,
     sanitize_display,
 )
 from ollama_vision_failure_triage import decode_error_data, safe_error_facts
+
+
+def prepare_visual_crop(image_bytes: bytes, upscale: int) -> tuple[bytes, tuple[int,int],tuple[int,int]]:
+    """Optional in-RAM interpolation only. Never alter the original private crop.
+
+    Enlarging cannot reconstruct illegible strokes. It is a controlled
+    readability experiment, not automatic spelling correction or OCR proof.
+    """
+    if upscale not in (1, 2):
+        raise ValueError("Upscale must be 1 or 2")
+    with Image.open(BytesIO(image_bytes)) as image:
+        if image.format not in ("PNG", "JPEG"):
+            raise ValueError("Only PNG or JPEG approved")
+        w, h = image.size
+        if w < 8 or h < 8 or w * h > 8_000_000:
+            raise ValueError("Unsafe source crop dimensions")
+        if upscale == 1:
+            return image_bytes, (w,h), (w,h)
+        enhanced = image.convert("RGB").resize(
+            (w*upscale,h*upscale), Image.Resampling.LANCZOS
+        )
+        # Mild contrast only. No fabricated text or secondary OCR correction.
+        enhanced = ImageEnhance.Contrast(enhanced).enhance(1.15)
+        buffer = BytesIO()
+        enhanced.save(buffer, format="PNG", optimize=True)
+        result = buffer.getvalue()
+        if len(result) > 8_000_000:
+            raise ValueError("Enhanced crop exceeds safe upload bound")
+        return result, (w,h), enhanced.size
 
 
 def cpu_crop_payload(field: str, model: str, image_bytes: bytes) -> dict:
@@ -60,12 +92,15 @@ def run_single_cpu_crop(
     field: str, model: str, timeout_seconds: int = 150,
     show_text: bool = False, *, opener=None,
     selected_paths: dict[str, Path] | None = None, output=print,
+    upscale: int = 1,
 ) -> bool:
     """A single validated crop, one local HTTP POST; no retries/writes."""
     if field not in dict(FIELDS) or model not in ALLOWED_MODELS:
         raise ValueError("Unsupported field or local model")
     if not 10 <= timeout_seconds <= 300:
         raise ValueError("Timeout must be 10..300 seconds")
+    if upscale not in (1, 2):
+        raise ValueError("Upscale must be 1 or 2")
     requester = opener or build_opener(ProxyHandler({}))
     installed = installed_models(local_request(
         "/api/tags", timeout=5, opener=requester,
@@ -81,9 +116,14 @@ def run_single_cpu_crop(
     # Read ONLY the selected role's photo bytes. The existing manifest
     # validation prevents accidentally taking a whole card/other role.
     photo_bytes = paths[field].read_bytes()
-    payload = cpu_crop_payload(field, model, photo_bytes)
+    prepared, source_size, sent_size = prepare_visual_crop(photo_bytes, upscale)
+    payload = cpu_crop_payload(field, model, prepared)
     output("=== OFFLINE CPU-ONLY SINGLE CNIC CROP ===")
     output("Field:", dict(FIELDS)[field])
+    output(f"IMAGE_MODE: {upscale}x; source={source_size[0]}x{source_size[1]}; "
+           f"sent={sent_size[0]}x{sent_size[1]}")
+    if upscale == 2:
+        output("LANCZOS UPSCALE: experimental, cannot recover missing characters.")
     output("LOCAL Ollama model:", model)
     output("One private crop stays on PC; inference only via 127.0.0.1:11434.")
     output("num_gpu=0 for this request; no OCR saves or production changes.")
@@ -161,10 +201,13 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=150)
     parser.add_argument("--show-text", action="store_true",
                         help="Show private name/Urdu address locally; CNIC digits masked")
+    parser.add_argument("--upscale", type=int, choices=(1, 2), default=1,
+                        help="Experimental in-memory 2x Lanczos enhancement; no files saved")
     args = parser.parse_args()
     try:
         return 0 if run_single_cpu_crop(
             args.field, args.model, args.timeout, args.show_text,
+            upscale=args.upscale,
         ) else 2
     except (OSError, ValueError, RuntimeError) as exc:
         print("SINGLE_CROP_FAILED: " + type(exc).__name__

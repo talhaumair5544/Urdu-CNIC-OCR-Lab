@@ -93,7 +93,7 @@ if ($WithUrdu) {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         throw 'Git is needed for official UTRNet source. Install Git for Windows.'
     }
-    RunChecked $venvPython @('-m','pip','install','torch','--index-url','https://download.pytorch.org/whl/cpu')
+    RunChecked $venvPython @('-m','pip','install','torch','torchvision','--index-url','https://download.pytorch.org/whl/cpu')
     RunChecked $venvPython @('-m','pip','install','gdown','einops','opencv-python-headless')
     $upstream = Join-Path $root 'models\upstream\UTRNet'
     if (-not (Test-Path (Join-Path $upstream 'model.py'))) {

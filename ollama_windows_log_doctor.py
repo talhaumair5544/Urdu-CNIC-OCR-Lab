@@ -144,7 +144,7 @@ def safe_event(line: str, *, now: datetime, hours: int) -> dict | None:
     if gin_status == 500 or go_http500:
         kinds.append("HTTP_500")
         # This is a failed request, NOT a diagnosed vision encoder failure.
-        if re.search(r'POST\s+["\\']?/api/chat\b', line, re.I) or (
+        if re.search(r"POST\s+[\x22\x27]?/api/chat\b", line, re.I) or (
             go_http500 and "/api/chat" in line
         ):
             kinds.append("HTTP_CHAT_500")

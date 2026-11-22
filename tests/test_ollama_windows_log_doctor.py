@@ -121,7 +121,7 @@ class WindowsOllamaLogDoctorTests(unittest.TestCase):
                 b"SECRET_PARTIAL_TEXT\n"
                 + b"time=2026-11-22T09:00:00Z level=ERROR mmproj failed\n"
             )
-            lines=read_tail(path,limit_bytes=75)
+            lines=read_tail(path,limit_bytes=55)
             self.assertNotIn("SECRET_PARTIAL_TEXT","\n".join(lines))
             self.assertIn("mmproj failed","\n".join(lines))
 

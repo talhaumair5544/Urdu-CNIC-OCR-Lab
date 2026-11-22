@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = ROOT / "models" / "ppocrv5-english" / "inference.onnx"
 DEFAULT_YAML = ROOT / "models" / "ppocrv5-english" / "inference.yml"
 HEIGHT = 48
-KINDS = ("name", "father", "cnic")
+KINDS = ("name", "father", "cnic", "digits")
 
 
 def read_characters(yaml_path: Path) -> list[str]:
@@ -187,6 +187,7 @@ def main() -> int:
     group.add_argument("--name", type=Path, help="Local cropped front Name field image")
     group.add_argument("--father", type=Path, help="Local cropped front Father Name field image")
     group.add_argument("--cnic", type=Path, help="Local cropped 13-digit CNIC field image")
+    group.add_argument("--digits", type=Path, help="Local cropped back-side Chak digits (1-6 digit OCR)")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     parser.add_argument("--metadata", type=Path, default=DEFAULT_YAML)
     parser.add_argument("--threads", type=int, default=2)
@@ -200,7 +201,8 @@ def main() -> int:
         parser.error("Threads must be 1..32")
     image_path, kind = (
         (a.name, "name") if a.name is not None else
-        (a.father, "father") if a.father is not None else (a.cnic, "cnic")
+        (a.father, "father") if a.father is not None else
+        (a.cnic, "cnic") if a.cnic is not None else (a.digits, "digits")
     )
     if not image_path.is_file():
         parser.error(f"Private local crop missing: {image_path}")
@@ -231,6 +233,10 @@ def main() -> int:
         verdict = parse_cnic(raw)
         print("CNIC format 5-7-1 or 13 digits:", verdict["format_5_7_1_or_13_digits"])
         print("OCR digit content unverified; manually compare all 13 image digits.")
+    elif kind == "digits":
+        clean = raw.strip()
+        print("Chak digits shape 1..6 ASCII:", bool(re.fullmatch(r"[0-9]{1,6}", clean)))
+        print("DIGIT OCR IS UNVERIFIED; check each digit against ORIGINAL IMAGE. No automated correction.")
     else:
         print("Name spelling is unverified. Do not infer/correct a person's name using geography.")
     if a.show_text:

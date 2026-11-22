@@ -9,7 +9,7 @@ import unittest
 
 from PIL import Image
 
-from ollama_cpu_single_crop import cpu_crop_payload, run_single_cpu_crop
+from ollama_cpu_single_crop import cpu_crop_payload, run_single_cpu_crop, prepare_visual_crop
 
 
 def fake_png_bytes() -> bytes:
@@ -190,6 +190,63 @@ class CpuSingleCropSyntheticTests(unittest.TestCase):
             selected.assert_called_once_with(scope="front")
             self.assertEqual(read.call_count, 1)
             self.assertEqual(len(client.requests), 1)
+
+
+    def test_2x_lanczos_enhancement_preserves_unedited_source_in_memory(self):
+        original = fake_png_bytes()
+        result, source, processed = prepare_visual_crop(original, 2)
+        self.assertEqual(source, (220,70))
+        self.assertEqual(processed, (440,140))
+        self.assertNotEqual(result, original)
+        with Image.open(io.BytesIO(result)) as image:
+            self.assertEqual(image.size, (440,140))
+            self.assertEqual(image.format, "PNG")
+        self.assertEqual(fake_png_bytes(), original)
+
+    def test_1x_mode_returns_original_bytes_without_transform(self):
+        original = fake_png_bytes()
+        result, source, processed = prepare_visual_crop(original, 1)
+        self.assertEqual(result, original)
+        self.assertEqual(source, processed)
+
+    def test_upscale_rejects_unsupported_factors_and_corrupted_crop(self):
+        with self.assertRaises(ValueError):
+            prepare_visual_crop(fake_png_bytes(), 4)
+        with self.assertRaises((ValueError, OSError)):
+            prepare_visual_crop(b"not a valid image", 2)
+
+    def test_enhanced_model_receives_only_selected_crop_no_disk_writes(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)/"selected.png"
+            raw = fake_png_bytes()
+            path.write_bytes(raw)
+            client = FakeClient([{"message":{"content":"مثالی متن"}}])
+            out = []
+            with patch("ollama_cpu_single_crop.local_request",
+                       return_value={"models":[{"model":"qwen3-vl:2b-instruct"}]}):
+                result = run_single_cpu_crop(
+                    "current_1", "qwen3-vl:2b-instruct", upscale=2,
+                    selected_paths={"current_1":path}, opener=client,
+                    timeout_seconds=70,
+                    output=lambda *args: out.append(" ".join(map(str,args))),
+                )
+            self.assertTrue(result)
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(sorted(p.name for p in Path(temp).iterdir()), ["selected.png"])
+            self.assertEqual(len(client.requests), 1)
+            image_b64 = client.requests[0][2]["messages"][0]["images"][0]
+            import base64
+            with Image.open(io.BytesIO(base64.b64decode(image_b64))) as image:
+                self.assertEqual(image.size, (440,140))
+            self.assertIn("IMAGE_MODE: 2x", "\n".join(out))
+            self.assertNotIn("مثالی متن", "\n".join(out))
+
+    def test_upscale_invalid_fails_before_private_crop_is_read(self):
+        with self.assertRaises(ValueError):
+            run_single_cpu_crop(
+                "current_1", "qwen3-vl:2b-instruct",
+                upscale=3, timeout_seconds=70,
+            )
 
 
 if __name__ == "__main__":

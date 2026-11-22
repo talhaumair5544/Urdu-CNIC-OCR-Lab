@@ -131,6 +131,10 @@ def run_single_cpu_crop(
         output("SINGLE_CROP_FAILED: MODEL_DID_NOT_RETURN_TEXT")
         return False
     elapsed = perf_counter() - t0
+    if not text.strip():
+        output(f"SINGLE_CROP_EMPTY: elapsed={elapsed:.2f}s; response_chars=0")
+        output("No content accepted; no database/production save.")
+        return False
     report = assessment(field, text)
     output(
         f"SINGLE_CROP_OK: elapsed={elapsed:.2f}s; "

@@ -104,7 +104,7 @@ def safe_event(line: str, *, now: datetime, hours: int) -> dict | None:
         if severity_match else "UNSPECIFIED"
     )
     return {
-        "when": timestamp.astimezone().strftime("%H:%M:%S") if timestamp else "UNKNOWN_TIME",
+        "when": timestamp.astimezone(now.tzinfo).strftime("%H:%M:%S") if timestamp else "UNKNOWN_TIME",
         "severity": severity,
         "categories": kinds if kinds else ("UNCLASSIFIED_SERVER_EVENT",),
         "fingerprint": hashlib.sha256(
@@ -207,7 +207,7 @@ def summarize_logs(logfiles: list[Path], *, hours: int,
                    now: datetime | None = None, output=print) -> int:
     if not 1 <= hours <= 168:
         raise ValueError("recent-hours out of range")
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now().astimezone()
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     output("=== OLLAMA WINDOWS VISION ERROR / READ-ONLY LOG DOCTOR ===")

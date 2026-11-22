@@ -43,9 +43,22 @@ ERROR_CLUES = {
 def safe_error_facts(http_status: int, error_text: str) -> dict:
     """Never include the arbitrary server error text in returned facts."""
     lowered = error_text.lower()
+    category = technical_category(error_text)
+    # Newer Ollama versions may hyphenate out-of-memory and phrase
+    # model-loading failures differently from the older recognizer.
+    if "out-of-memory" in lowered or "insufficient system memory" in lowered:
+        category = "INSUFFICIENT_RAM_OR_VRAM"
+    elif category == "UNCLASSIFIED_LOCAL_RUNTIME_ERROR":
+        if any(token in lowered for token in (
+            "unable to load model", "failed to load model",
+            "error loading model", "failed to initialize model",
+        )):
+            category = "MODEL_LOAD_FAILURE"
+        elif "vision encoder" in lowered or "image encoder" in lowered:
+            category = "VISION_ENCODER_ERROR"
     return {
         "http_status": int(http_status),
-        "category": technical_category(error_text),
+        "category": category,
         "signals": [name for name, keywords in ERROR_CLUES.items()
                     if any(keyword in lowered for keyword in keywords)],
         "diagnostic_fingerprint": (

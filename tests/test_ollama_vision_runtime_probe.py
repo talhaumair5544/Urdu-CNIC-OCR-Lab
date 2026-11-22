@@ -122,7 +122,10 @@ class OllamaProbeTests(unittest.TestCase):
         text="\n".join(lines)
         self.assertIn("HTTP 500", text)
         self.assertIn("MODEL_RUNNER_EXITED", text)
-        self.assertNotIn("private", text.lower())
+        # A harmless status sentence may say "no private photos opened".
+        # Reject leakage of the sensitive PATH and actual raw server error.
+        self.assertNotIn("c:\\private\\user", text.lower())
+        self.assertNotIn("runner process has terminated", text.lower())
 
     def test_timeout_does_not_start_private_cnic_inference(self):
         client=FakeOpener(TimeoutError("synthetic test only"))

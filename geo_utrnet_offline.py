@@ -21,10 +21,31 @@ from smart_hybrid_utrnet import (
     check_disagreements, infer_one, load_checkpoint, triage_line, visible_numbers,
 )
 from utrnet_large_infer import (
-    DEFAULT_UPSTREAM, DEFAULT_WEIGHTS, SUPPORTED_WIDTHS,
-    glyphs_from_file, prepare_model_options,
+    DEFAULT_UPSTREAM, DEFAULT_WEIGHTS, SUPPORTED_WIDTHS, build_input,
+    ctc_decode, glyphs_from_file, prepare_model_options,
 )
 from utrnet_small_infer import SMALL_WEIGHTS, prepare_small_options
+
+
+def run_recognition(model, path: Path, width: int, glyphs: str,
+                    torch, np, Image, mode: str) -> tuple[str, float]:
+    """Official UTRNet Small path or legacy experimental fast pass.
+
+    Official mode runs the pretrained author's full forward (dropout ensemble)
+    at the user-specified width, e.g. the original 400px reference.
+    """
+    if mode == "fast":
+        return infer_one(model, path, width, glyphs, torch, np, Image)
+    if mode != "official":
+        raise ValueError("OCR mode must be fast or official")
+    tensor = build_input(path, torch, np, Image, width=width)
+    np.random.seed(0)
+    torch.manual_seed(0)
+    t0 = perf_counter()
+    with torch.inference_mode():
+        scores = model(tensor)
+        token_indices = scores.argmax(dim=2)[0].tolist()
+    return ctc_decode(token_indices, glyphs), perf_counter() - t0
 
 
 def safe_summary(report: dict) -> list[dict]:
@@ -99,6 +120,8 @@ def main() -> int:
     p.add_argument("--small-weights", type=Path, default=SMALL_WEIGHTS)
     p.add_argument("--large-weights", type=Path, default=DEFAULT_WEIGHTS)
     p.add_argument("--img-width", type=int, choices=SUPPORTED_WIDTHS, default=320)
+    p.add_argument("--mode", choices=("fast", "official"), default="fast",
+                   help="official runs full author dropout ensemble; use width 400 for reference")
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--with-large", action="store_true",
                    help="Optionally run slow UTRNet-Large on suspect lines")
@@ -142,15 +165,15 @@ def main() -> int:
             prepare_small_options(len(alphabet) + 1, args.img_width), torch,
         )
         print("OFFLINE UTRNet-Small + SQLite Geo-Mapping ready.")
-        print(f"Model=Small FAST experimental, width={args.img_width}, threads={args.threads}")
+        print(f"Model=Small {args.mode.upper()}, width={args.img_width}, threads={args.threads}")
         print("SOURCE DATA: unverified user-provided place names, not NADRA-certified.")
         print("No private files/addresses saved, no network, no automatic corrections.")
         reports = []
         texts = []
         total_ms = 0.0
         for line_no, path in enumerate(args.line, start=1):
-            raw_text, inference_seconds = infer_one(
-                small, path, args.img_width, alphabet, torch, np, Image
+            raw_text, inference_seconds = run_recognition(
+                small, path, args.img_width, alphabet, torch, np, Image, args.mode
             )
             total_ms += inference_seconds * 1000
             texts.append(raw_text)

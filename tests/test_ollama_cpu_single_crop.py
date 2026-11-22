@@ -9,7 +9,7 @@ import unittest
 
 from PIL import Image
 
-from ollama_cpu_single_crop import cpu_crop_payload, run_single_cpu_crop, prepare_visual_crop
+from ollama_cpu_single_crop import cpu_crop_payload, run_single_cpu_crop, prepare_visual_crop, has_repetition_loop
 
 
 def fake_png_bytes() -> bytes:
@@ -247,6 +247,70 @@ class CpuSingleCropSyntheticTests(unittest.TestCase):
                 "current_1", "qwen3-vl:2b-instruct",
                 upscale=3, timeout_seconds=70,
             )
+
+
+    def test_repeated_urdu_phrase_three_times_is_detected(self):
+        output = "ڈاک خانہ، ڈاک خانہ، ڈاک خانہ، ڈاک خانہ"
+        self.assertTrue(has_repetition_loop(output))
+        self.assertTrue(has_repetition_loop("name name name name"))
+
+    def test_ordinary_urdu_text_not_flagged_as_repetition(self):
+        self.assertFalse(has_repetition_loop(
+            "بستی مثال، ڈاک خانہ، تحصیل مثال، ضلع مثال"
+        ))
+        self.assertFalse(has_repetition_loop(
+            "ڈاک خانہ مثال، تحصیل مثال، ڈاک خانہ مرکزی"
+        ))
+        self.assertFalse(has_repetition_loop("EXAMPLE NAME"))
+
+    def test_repeated_urdu_response_is_rejected_without_printing_private_text(self):
+        repeated = "ڈاک خانہ، " * 14
+        ok, output, reqs = simulate(
+            "current_1", {"message": {"content": repeated}},
+            show_text=True,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(len(reqs), 1)
+        self.assertIn("SINGLE_CROP_UNRELIABLE: REPETITION_LOOP", output)
+        self.assertNotIn("SINGLE_CROP_OK", output)
+        self.assertNotIn("ڈاک خانہ", output)
+
+    def test_anti_repeat_urdu_decoding_is_opt_in_and_shorter(self):
+        image = fake_png_bytes()
+        original = cpu_crop_payload("current_1", "qwen3-vl:2b-instruct", image)
+        antirepeat = cpu_crop_payload(
+            "current_1", "qwen3-vl:2b-instruct", image, anti_repeat=True
+        )
+        self.assertNotIn("repeat_penalty", original["options"])
+        self.assertEqual(original["options"]["num_predict"],160)
+        self.assertEqual(antirepeat["options"]["num_predict"],96)
+        self.assertEqual(antirepeat["options"]["repeat_penalty"],1.18)
+        self.assertEqual(antirepeat["options"]["repeat_last_n"],64)
+        self.assertEqual(antirepeat["options"]["num_gpu"],0)
+        self.assertNotIn("think",antirepeat)
+        self.assertIn("مت دہرائیں",antirepeat["messages"][0]["content"])
+
+    def test_anti_repeat_option_does_not_affect_other_crop_files(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)/"selected.png"
+            raw = fake_png_bytes()
+            path.write_bytes(raw)
+            client = FakeClient([{"message":{"content":"مثالی متن"}}])
+            lines = []
+            with patch("ollama_cpu_single_crop.local_request",
+                       return_value={"models":[{"model":"qwen3-vl:2b-instruct"}]}):
+                result = run_single_cpu_crop(
+                    "current_1", "qwen3-vl:2b-instruct", upscale=1,
+                    anti_repeat=True, selected_paths={"current_1":path},
+                    opener=client, timeout_seconds=70,
+                    output=lambda *args: lines.append(" ".join(map(str,args))),
+                )
+            self.assertTrue(result)
+            self.assertEqual(path.read_bytes(),raw)
+            self.assertEqual(len(client.requests),1)
+            self.assertEqual(client.requests[0][2]["options"]["repeat_penalty"],1.18)
+            self.assertIn("ANTI_REPEAT_MODE: EXPERIMENTAL","\n".join(lines))
+            self.assertNotIn("مثالی متن","\n".join(lines))
 
 
 if __name__ == "__main__":

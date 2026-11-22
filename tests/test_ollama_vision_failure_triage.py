@@ -81,6 +81,13 @@ class OllamaTriageSyntheticTests(unittest.TestCase):
         self.assertEqual(result["category"], "INSUFFICIENT_RAM_OR_VRAM")
         self.assertIn("MEMORY_ALLOCATION", result["signals"])
 
+    def test_newer_ollama_hyphenated_out_of_memory_classification(self):
+        facts=safe_error_facts(
+            500, "llama-server reported out-of-memory during startup"
+        )
+        self.assertEqual(facts["category"], "INSUFFICIENT_RAM_OR_VRAM")
+        self.assertIn("MEMORY_ALLOCATION", facts["signals"])
+
     def test_unknown_error_still_returns_fingerprint_only(self):
         secret="private account and confidential image contents"
         result=decode_error_data(json.dumps({"error":secret}).encode(),500)

@@ -77,6 +77,16 @@ class OllamaCpuVisionProbeTests(unittest.TestCase):
         self.assertEqual(client.requests[1][2]["options"]["num_gpu"],0)
         self.assertNotIn("C:\\",output)
 
+    def test_empty_or_wrong_synthetic_ocr_is_not_treated_as_success(self):
+        client=FakeClient([
+            {"capabilities":["completion","vision"]},
+            {"message":{"content":"unrelated answer"}},
+        ])
+        success,output=simulate(client)
+        self.assertFalse(success)
+        self.assertIn("CPU_VISION_UNVERIFIED",output)
+        self.assertIn("recognizable: NOT_CONFIRMED",output)
+
     def test_unsupported_model_capability_skips_image(self):
         client=FakeClient([{"capabilities":["completion"]}])
         success, output=simulate(client)

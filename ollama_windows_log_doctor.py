@@ -20,10 +20,54 @@ import sys
 
 SERVER_LOG_NAME = re.compile(r"^server(?:-[0-9]+)?\.log$", re.I)
 TIME_RE = re.compile(
-    r"\btime=([0-9]{4}-[0-9]{2}-[0-9]{2}T"
+    r"\\btime=([0-9]{4}-[0-9]{2}-[0-9]{2}T"
     r"[0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)"
+    r"(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)"
 )
+# Go Gin HTTP access-log records (common on Ollama Windows):
+# [GIN] 2026/11/22 - 12:34:56 | 500 | 6.29s | 127.0.0.1 | POST "/api/chat"
+GIN_TIME_RE = re.compile(
+    r"\\[GIN\\]\\s*([0-9]{4}/[0-9]{2}/[0-9]{2})"
+    r"\\s*-\\s*([0-9]{2}:[0-9]{2}:[0-9]{2})",
+    re.I,
+)
+GIN_STATUS_RE = re.compile(r"\\|\\s*([1-5][0-9]{2})\\s*\\|")
+ISO_ANYWHERE_RE = re.compile(
+    r"(?<![0-9])([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)(?![0-9])"
+)
+
+def extract_log_timestamp(line: str, *, now: datetime) -> tuple[datetime | None, str]:
+    """Classify format without printing or retaining private source text."""
+    found = TIME_RE.search(line)
+    if found:
+        try:
+            timestamp = datetime.fromisoformat(found.group(1).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=now.tzinfo)
+            return timestamp, "OLLAMA_TIME"
+        except ValueError:
+            return None, "MALFORMED_TIME"
+    found = GIN_TIME_RE.search(line)
+    if found:
+        try:
+            # Gin has local wall clock without UTC offset.
+            timestamp = datetime.strptime(
+                found.group(1) + " " + found.group(2), "%Y/%m/%d %H:%M:%S"
+            ).replace(tzinfo=now.tzinfo)
+            return timestamp, "GIN_ACCESS"
+        except ValueError:
+            return None, "MALFORMED_GIN"
+    found = ISO_ANYWHERE_RE.search(line)
+    if found:
+        try:
+            timestamp = datetime.fromisoformat(found.group(1).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=now.tzinfo)
+            return timestamp, "ISO_OTHER"
+        except ValueError:
+            return None, "MALFORMED_ISO"
+    return None, "UNKNOWN_FORMAT"
 # Patterns must be sufficiently specific to avoid classifying unrelated
 # user content (which is NEVER printed) as a runtime root cause.
 EVENT_SIGNATURES = (
@@ -62,6 +106,9 @@ EVENT_SIGNATURES = (
     ("FILE_ACCESS",
      ("access is denied", "permission denied", "failed to open file",
       "no such file or directory")),
+    ("PREDICTION_ABORTED",
+     ("prediction aborted", "token repeat limit reached", "token repetition limit",
+      "predict request failed", "chat prompt error")),
 )
 LOG_ERROR_SIGNAL = re.compile(
     r"\blevel=(?:ERROR|WARN)\b|\b500\b|\berror=|\bfailed\b|"
@@ -82,31 +129,36 @@ def safe_event(line: str, *, now: datetime, hours: int) -> dict | None:
     """No raw line or paths escape. Ignore dated events outside window."""
     if not isinstance(line, str) or not 1 <= hours <= 168:
         raise ValueError("Bad log entry or recent-hours value")
-    found = TIME_RE.search(line)
-    timestamp = None
-    if found:
-        try:
-            timestamp = datetime.fromisoformat(
-                found.group(1).replace("Z", "+00:00")
-            )
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=now.tzinfo)
-            if not now - timedelta(hours=hours) <= timestamp <= now + timedelta(minutes=5):
-                return None
-        except ValueError:
-            timestamp = None
-    if not LOG_ERROR_SIGNAL.search(line):
+    timestamp, log_format = extract_log_timestamp(line, now=now)
+    if timestamp is not None and not (
+        now - timedelta(hours=hours) <= timestamp <= now + timedelta(minutes=5)
+    ):
         return None
-    kinds = classify_line(line)
-    severity_match = re.search(r"\blevel=(ERROR|WARN|INFO|DEBUG)\b", line, re.I)
+
+    gin_http = GIN_STATUS_RE.search(line) if log_format == "GIN_ACCESS" else None
+    gin_status = int(gin_http.group(1)) if gin_http else None
+    go_http500 = re.search(r"\\bhttp\\.status=500\\b", line) is not None
+    if not LOG_ERROR_SIGNAL.search(line) and gin_status != 500 and not go_http500:
+        return None
+    kinds = list(classify_line(line))
+    if gin_status == 500 or go_http500:
+        kinds.append("HTTP_500")
+        # This is a failed request, NOT a diagnosed vision encoder failure.
+        if re.search(r'POST\\s+["\\\']?/api/chat\\b', line, re.I) or (
+            go_http500 and "/api/chat" in line
+        ):
+            kinds.append("HTTP_CHAT_500")
+    severity_match = re.search(r"\\blevel=(ERROR|WARN|INFO|DEBUG)\\b", line, re.I)
     severity = (
         severity_match.group(1).upper()
-        if severity_match else "UNSPECIFIED"
+        if severity_match else ("HTTP_ERROR" if gin_status == 500 else "UNSPECIFIED")
     )
     return {
         "when": timestamp.astimezone(now.tzinfo).strftime("%H:%M:%S") if timestamp else "UNKNOWN_TIME",
+        "date": timestamp.astimezone(now.tzinfo).strftime("%Y-%m-%d") if timestamp else "UNKNOWN_DATE",
+        "format": log_format,
         "severity": severity,
-        "categories": kinds if kinds else ("UNCLASSIFIED_SERVER_EVENT",),
+        "categories": tuple(dict.fromkeys(kinds)) if kinds else ("UNCLASSIFIED_SERVER_EVENT",),
         "fingerprint": hashlib.sha256(
             line.encode("utf-8", errors="replace")
         ).hexdigest()[:12],
@@ -228,12 +280,21 @@ def summarize_logs(logfiles: list[Path], *, hours: int,
             if event:
                 events.append(event)
     counts = Counter(label for ev in events for label in ev["categories"])
-    output("Recent diagnostic events:", len(events))
+    output("Candidate diagnostic events:", len(events))
+    output("Timestamp formats:",
+           ", ".join(f"{kind}={count}" for kind, count in sorted(
+               Counter(ev["format"] for ev in events).items()
+           )) or "[none]")
+    output("Dated events within window:",
+           sum(ev["date"] != "UNKNOWN_DATE" for ev in events))
+    if any(ev["date"] == "UNKNOWN_DATE" for ev in events):
+        output("NOTE: Undated error-like entries cannot be verified as recent.")
     for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         output(f"  SIGNAL {label}: {count}")
     for event in events[-12:]:
         output(
-            f"  {event['when']} severity={event['severity']} "
+            f"  {event['date']} {event['when']} format={event['format']} "
+            f"severity={event['severity']} "
             f"categories={','.join(event['categories'])} "
             f"fingerprint={event['fingerprint']}"
         )

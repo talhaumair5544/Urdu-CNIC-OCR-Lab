@@ -68,7 +68,9 @@ Write-Host "Python launcher: $($python.exe) $($python.args -join ' ')"
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path $venvPython)) {
     Write-Host 'Creating isolated virtual Python environment (.venv)...'
-    & $python.exe @($python.args) -m venv '.venv'
+    $launcher = [string]$python.exe
+    $launcherArgs = @($python.args)
+    & $launcher @launcherArgs -m venv '.venv'
     if ($LASTEXITCODE -ne 0) { throw 'Could not create virtual Python environment' }
 }
 if (-not (Test-Path $venvPython)) { throw 'Virtual environment Python missing' }
@@ -76,9 +78,9 @@ RunChecked $venvPython @('-m','pip','install','--upgrade','pip')
 RunChecked $venvPython @('-m','pip','install','numpy','pillow','onnxruntime','pyyaml')
 $onnxPath = Join-Path $root 'models\ppocrv5-english\inference.onnx'
 $yamlPath = Join-Path $root 'models\ppocrv5-english\inference.yml'
-$repoURL = 'https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/main/'
-DownloadAuthorFile "$repoURL/inference.onnx".Replace('//inference', '/inference') $onnxPath 6000000
-DownloadAuthorFile "$repoURL/inference.yml".Replace('//inference', '/inference') $yamlPath 3000
+$repoURL = 'https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/main'
+DownloadAuthorFile "$repoURL/inference.onnx" $onnxPath 6000000
+DownloadAuthorFile "$repoURL/inference.yml" $yamlPath 3000
 RunChecked $venvPython @('front_ppocrv5_english_onnx.py','--doctor')
 
 Write-Host 'Preparing local Pakistan Geo SQLite...'
